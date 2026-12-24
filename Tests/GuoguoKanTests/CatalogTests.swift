@@ -5,6 +5,23 @@ import UniformTypeIdentifiers
 @testable import GuoguoKan
 
 final class CatalogTests: XCTestCase {
+    func testApplicationIconHasTransparentMargins() throws {
+        let assets = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Assets")
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(assets.appendingPathComponent("AppIcon.icns") as CFURL, nil))
+        XCTAssertGreaterThan(CGImageSourceGetCount(source), 0)
+        for index in 0..<CGImageSourceGetCount(source) {
+            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, index, nil))
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            for x in [0, image.width - 1] {
+                for y in [0, image.height - 1] {
+                    XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: x, y: y)).alphaComponent, 0, "图标尺寸 \(image.width)")
+                }
+            }
+            XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: image.width / 2, y: image.height / 2)).alphaComponent, 1)
+        }
+    }
+
     @MainActor func testNavigationHonorsFilterAndResetsRotation() async throws {
         let folder = try fixtureFolder()
         try makeImage(folder.appendingPathComponent("first.tiff"))

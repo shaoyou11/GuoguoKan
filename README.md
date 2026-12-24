@@ -1,10 +1,12 @@
 ![果果看 · 原生 macOS 图片浏览器](docs/images/cover.png)
 
-# 果果看
+# <img src="Assets/AppIcon.iconset/icon_128x128.png" width="52" align="center" alt="海上橘日应用图标"> 果果看
 
 从 Finder 打开一张照片，就能接着看同一文件夹里的其他图片。想从一批照片里挑几张，切到概览，点星标，再打开「仅收藏」。收藏只记录文件路径，原图留在原处。
 
 [下载最新版本](https://github.com/shaoyou11/GuoguoKan/releases/latest) · [查看版本记录](https://github.com/shaoyou11/GuoguoKan/releases) · Apple Silicon（M1 及后续） · macOS 27 或更高版本
+
+0.7.1 换上「海上橘日」图标，修复了程序坞中图标四周的浅色方框。已安装 0.7.0 的用户可在「果果看」菜单中选择「检查更新」。
 
 ## 开始看图
 
