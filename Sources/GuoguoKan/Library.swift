@@ -304,9 +304,24 @@ final class Library {
         }
     }
 
-    func toggleFavorite() {
-        guard let path = current?.url.path else { return }
-        if favorites.contains(path) { favorites.remove(path) } else { favorites.insert(path) }
+    func toggleFavorite(_ photo: Photo? = nil) {
+        guard let path = (photo ?? current)?.url.path else { return }
+        if favorites.contains(path) {
+            let index = onlyFavorites && selected?.path == path ? filtered.firstIndex { $0.url == selected } : nil
+            favorites.remove(path)
+            if let index {
+                let remaining = filtered
+                if remaining.isEmpty {
+                    gallery = true
+                    showInfo = false
+                } else {
+                    selected = remaining[min(index, remaining.count - 1)].url
+                    rotation = 0
+                }
+            }
+        } else {
+            favorites.insert(path)
+        }
         UserDefaults.standard.set(Array(favorites), forKey: "favorites")
     }
 

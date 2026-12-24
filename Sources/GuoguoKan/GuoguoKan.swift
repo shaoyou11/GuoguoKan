@@ -140,12 +140,12 @@ struct Viewer: View {
     var body: some View {
         HStack(spacing: 0) {
             ZStack {
-                if library.photos.isEmpty { Color(nsColor: .textBackgroundColor) }
+                if immersive { Color.ink }
                 else { Color(nsColor: .windowBackgroundColor) }
                 if library.photos.isEmpty {
-                    if !library.busy && !library.launching { empty }
+                    if !library.busy && !library.launching { Welcome(library: library, targeted: targeted) }
                 } else if library.gallery {
-                    Waterfall(library: library)
+                    Waterfall(library: library).transition(.opacity)
                 } else if let photo = library.current {
                     Canvas(photo: photo, rotation: library.rotation, command: library.zoomCommand, action: library.zoomAction, animatePhotos: library.animatePhotos && !reduceMotion, resizeWindowOnZoom: library.autoSize && !library.showNavigation, scrollNavigation: library.scrollNavigation, reportZoom: { library.zoomStatus = $0 }, navigate: library.move, navigateFolder: library.moveFolder)
                 }
@@ -243,28 +243,24 @@ struct Viewer: View {
                 Button("移到废纸篓", systemImage: "trash") { library.trashCurrent() }
                 Button("关闭", systemImage: "xmark") { NSApp.keyWindow?.performClose(nil) }
             }
-            if library.showNavigation {
-                ScrollView {
-                    LazyVStack {
-                        ForEach(library.filtered) { photo in
-                            Thumbnail(photo: photo, width: 110).onTapGesture { library.choose(photo) }
-                                .overlay(alignment: .topTrailing) { CopyBadge(library: library, photo: photo) }
-                        }
-                    }.padding(8)
-                }.frame(width: 126)
+            if library.showNavigation && !library.photos.isEmpty {
+                Filmstrip(library: library).padding(.top, immersive ? 44 : 0)
             }
         }
         .overlay(alignment: .bottomTrailing) {
             if library.showInfo, let photo = library.current {
                 GeometryReader { geometry in
                     PhotoInspector(photo: photo) { library.showInfo = false }
-                        .frame(width: min(380, max(200, geometry.size.width - 24)), height: min(360, max(140, geometry.size.height - 76)))
+                        .frame(width: min(380, max(200, geometry.size.width - 24)), height: min(360, max(100, geometry.size.height - 68)))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                         .padding(12)
-                }.padding(.bottom, 38)
+                }
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 14)))
             }
         }
-        .overlay { if targeted { RoundedRectangle(cornerRadius: 14).stroke(.tint, lineWidth: 3).padding(8).allowsHitTesting(false) } }
+        .animation(reduceMotion ? nil : .spring(duration: 0.28), value: library.showInfo)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: library.gallery)
+        .overlay { if targeted { RoundedRectangle(cornerRadius: 14).stroke(Color.citrus, style: StrokeStyle(lineWidth: 3, dash: [9, 6])).padding(8).allowsHitTesting(false) } }
         .overlay(alignment: .bottom) {
             if let status = library.fileStatus {
                 Text(status).font(.callout).padding(12).background(.regularMaterial, in: Capsule()).padding(.bottom, 56)
@@ -289,27 +285,12 @@ struct Viewer: View {
         .dropDestination(for: URL.self) { urls, _ in library.open(urls); return !urls.isEmpty } isTargeted: { targeted = $0 }
         .safeAreaInset(edge: .top, spacing: 0) {
             if library.gallery && !library.photos.isEmpty {
-                HStack {
-                    TextField("搜索文件名", text: $library.query).textFieldStyle(.roundedBorder)
-                    if library.galleryStyle == "waterfall" {
-                        Stepper("\(library.columns) 列", value: $library.columns, in: 1...6).fixedSize()
-                    }
-                    Toggle("仅收藏", isOn: $library.onlyFavorites).toggleStyle(.button)
-                }.padding(8).padding(.top, 38)
+                LibraryBar(library: library).background(Color(nsColor: .windowBackgroundColor))
             }
         }
         .overlay(alignment: .top) {
-            HStack(spacing: 8) {
-                Text(library.current?.url.lastPathComponent ?? "果果看")
-                    .font(.system(size: 13, weight: .regular)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 130)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    compactToolbar.labelStyle(.iconOnly).buttonStyle(ViewerButtonStyle()).controlSize(.small)
-                }
-                Button("设置", systemImage: "gearshape") { library.showSettings = true }
-                    .labelStyle(.iconOnly).buttonStyle(ViewerButtonStyle()).help("设置（⌘,）")
-            }
-            .padding(.leading, 78).padding(.trailing, 12).frame(height: 38)
-            .background(ControlMaterial(glass: library.glassControls))
+            StudioToolbar(library: library)
+            .offset(y: controlsVisible || reduceMotion ? 0 : -10)
             .opacity(controlsVisible ? 1 : 0)
             .allowsHitTesting(controlsVisible)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: controlsVisible)
@@ -330,52 +311,6 @@ struct Viewer: View {
             Button("好") { library.error = nil }
         } message: { Text(library.error ?? "") }
     }
-
-    private var empty: some View {
-        VStack(spacing: 18) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().scaledToFit().frame(width: 72, height: 72)
-            Text("果果看").font(.system(size: 24, weight: .medium)).foregroundStyle(.primary)
-            Text("打开图片，开始浏览。").font(.system(size: 13)).foregroundStyle(.secondary)
-            Button(action: library.openPanel) {
-                Label("打开图片或文件夹", systemImage: "folder")
-                    .font(.system(size: 14, weight: .medium)).padding(.horizontal, 6)
-            }.buttonStyle(.glassProminent).tint(.blue).foregroundStyle(.white).controlSize(.large).padding(.top, 8)
-            Text("拖入图片或文件夹  ·  ⌘O 打开").font(.system(size: 11)).foregroundStyle(.secondary)
-        }
-        .padding(36)
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var compactToolbar: some View {
-        HStack(spacing: 10) {
-            Button("打开", systemImage: "folder") { library.openPanel() }.help("打开（⌘O）")
-            Button(library.scrollNavigation ? "关闭滚轮切图" : "开启滚轮切图", systemImage: library.scrollNavigation ? "computermouse.fill" : "computermouse") { library.scrollNavigation.toggle() }
-                .help("滚轮切图：\(library.scrollNavigation ? "已开启" : "已关闭")")
-                .accessibilityValue(library.scrollNavigation ? "已开启" : "已关闭")
-            if !library.photos.isEmpty {
-            Button("上一张", systemImage: "arrow.left") { library.move(-1) }.help("上一张（↑）")
-            Button("下一张", systemImage: "arrow.right") { library.move(1) }.help("下一张（↓）")
-            Divider().frame(height: 14)
-            Button("单图", systemImage: "square") { library.gallery = false }
-            Button("自适应网格", systemImage: "square.grid.2x2") { library.galleryStyle = "grid"; library.gallery = true }
-            Button("瀑布流", systemImage: "rectangle.split.2x2") { library.galleryStyle = "waterfall"; library.columns = 3; library.gallery = true }
-            Button("单列", systemImage: "rectangle.split.1x2") { library.galleryStyle = "waterfall"; library.columns = 1; library.gallery = true }
-            Button("横排", systemImage: "rectangle.split.2x1") { library.galleryStyle = "row"; library.gallery = true }
-            Divider().frame(height: 14)
-            Button("放大", systemImage: "plus.magnifyingglass") { library.zoom("in") }.disabled(library.gallery || library.current == nil)
-            Button("缩小", systemImage: "minus.magnifyingglass") { library.zoom("out") }.disabled(library.gallery || library.current == nil)
-            Button("旋转", systemImage: "rotate.right") { library.rotation = (library.rotation + 90) % 360 }.disabled(library.gallery || library.current == nil)
-            Button("适合图片大小", systemImage: "viewfinder") { library.autoSize = true; library.zoom("fit") }
-            Button("检查器", systemImage: "info.circle") { library.showInfo.toggle() }
-            Button("导航栏", systemImage: "sidebar.left") { library.showNavigation.toggle() }
-            Button("置顶", systemImage: library.pinned ? "pin.fill" : "pin") { library.pinned.toggle() }
-            Text(library.position).font(.caption).foregroundStyle(.secondary)
-            if let photo = library.current { CopyBadge(library: library, photo: photo) }
-            }
-        }.font(.system(size: 13)).fixedSize()
-    }
-
 
 }
 
@@ -425,17 +360,20 @@ struct Waterfall: View {
         }
     }
     private func tile(_ photo: Photo, width: CGFloat, imageHeight: CGFloat? = nil) -> some View {
-        Thumbnail(photo: photo, width: width, imageHeight: imageHeight)
+        Thumbnail(photo: photo, width: width, imageHeight: imageHeight, selected: library.selected == photo.url)
             .onTapGesture(count: 2) { library.choose(photo) }
             .onTapGesture { library.selected = photo.url }
-            .overlay {
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(library.selected == photo.url ? Color.accentColor : .clear, lineWidth: 2).allowsHitTesting(false)
-            }
             .overlay(alignment: .topTrailing) { CopyBadge(library: library, photo: photo) }
+            .overlay(alignment: .topLeading) {
+                if width >= 100 {
+                    FavoriteButton(library: library, photo: photo)
+                        .buttonStyle(ViewerButtonStyle()).background(.regularMaterial, in: Circle()).padding(7)
+                }
+            }
             .accessibilityAddTraits(.isButton).accessibilityAction { library.choose(photo) }
             .contextMenu {
                 Button("打开图片") { library.choose(photo) }
+                Button(library.favorites.contains(photo.url.path) ? "取消收藏" : "收藏") { library.toggleFavorite(photo) }
                 Button("拷贝") { library.copyFile(photo) }
                 CopyDestinationMenu(library: library, photo: photo)
                 Menu("移动") {
@@ -454,6 +392,9 @@ struct Thumbnail: View {
     let photo: Photo
     let width: CGFloat
     var imageHeight: CGFloat? = nil
+    var selected: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var hovering = false
     @State private var image: CGImage?
     @State private var failed = false
     var body: some View {
@@ -463,10 +404,24 @@ struct Thumbnail: View {
                 if let image { Image(decorative: image, scale: 1).resizable().scaledToFit() }
                 else { Image(systemName: failed ? "exclamationmark.triangle" : "photo").foregroundStyle(.secondary) }
             }.frame(width: max(1, width - 12), height: imageHeight ?? max(1, width - 12) / photo.ratio).clipShape(RoundedRectangle(cornerRadius: 10))
-            Text("\(photo.url.lastPathComponent) (\(ByteCountFormatter.string(fromByteCount: Int64(photo.bytes), countStyle: .file)))")
-                .font(.caption).lineLimit(1).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-        }.padding(6).background(.background, in: RoundedRectangle(cornerRadius: 12))
-        .frame(width: width).contentShape(Rectangle()).accessibilityLabel(photo.url.lastPathComponent)
+            HStack(spacing: 6) {
+                Text(photo.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                Spacer(minLength: 0)
+                if width > 186 {
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(photo.bytes), countStyle: .file))
+                        .font(.caption2).foregroundStyle(.secondary).fixedSize()
+                }
+            }.padding(.horizontal, 3).padding(.bottom, 2)
+        }.padding(6).frame(width: width)
+        .background(selected ? Color.citrus.opacity(0.13) : Color.primary.opacity(hovering ? 0.07 : 0.025), in: RoundedRectangle(cornerRadius: 15))
+        .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(selected ? Color.citrus : .clear, lineWidth: 2))
+        .contentShape(Rectangle()).accessibilityLabel(photo.url.lastPathComponent)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .scaleEffect(hovering && !reduced ? 1.015 : 1)
+        .animation(reduced ? nil : .easeOut(duration: 0.15), value: hovering)
+        .animation(reduced ? nil : .easeOut(duration: 0.14), value: selected)
+        .onHover { hovering = $0 }
         .task(id: Int(width)) {
             let loaded = await ImageLoader.shared.image(photo.url, pixels: min(1800, max(300, Int(width * 2))))
             guard !Task.isCancelled else { return }
@@ -480,6 +435,7 @@ struct Thumbnail: View {
 struct HoverCaption: View {
     @Bindable var library: Library
     @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
         HStack {
             Button { library.move(-1) } label: { Image(systemName: "chevron.left") }.help("上一张")
@@ -491,7 +447,11 @@ struct HoverCaption: View {
             Spacer()
             Button { library.move(1) } label: { Image(systemName: "chevron.right") }.help("下一张")
         }.buttonStyle(ViewerButtonStyle()).padding(12).frame(height: 38)
-        .background(ControlMaterial(glass: library.glassControls))
+        .frame(maxWidth: 540)
+        .background(.regularMaterial, in: Capsule())
+        .padding(.horizontal, 10).padding(.bottom, 8)
+        .offset(y: hovering || reduced ? 0 : 6)
+        .animation(reduced ? nil : .easeOut(duration: 0.18), value: hovering)
         .opacity(hovering ? 1 : 0)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }

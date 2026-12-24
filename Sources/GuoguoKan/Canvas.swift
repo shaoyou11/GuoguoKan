@@ -122,6 +122,7 @@ final class PhotoScrollView: NSScrollView {
             decoded = cached
             displayedImageURL = photo.url
             render()
+            revealPhoto()
             return
         }
         loadingIndicatorTask = Task { [weak self] in
@@ -133,22 +134,24 @@ final class PhotoScrollView: NSScrollView {
             let image = await ImageLoader.shared.image(photo.url, pixels: pixels)
             guard !Task.isCancelled, let self, loadedURL == photo.url else { return }
             loadingIndicatorTask?.cancel()
-            let transition = animatePhotos && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             decoded = image
             displayedImageURL = image == nil ? nil : photo.url
             status.stringValue = image == nil ? "这张图片无法解码" : ""
             if image == nil { picture.image = nil }
             render()
-            if transition, image != nil {
-                picture.wantsLayer = true
-                let fade = CABasicAnimation(keyPath: "opacity")
-                fade.fromValue = 0
-                fade.toValue = 1
-                fade.duration = 0.12
-                fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                picture.layer?.add(fade, forKey: "photoTransition")
-            }
+            if image != nil { revealPhoto() }
         }
+    }
+
+    private func revealPhoto() {
+        guard animatePhotos, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        picture.wantsLayer = true
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.32
+        fade.toValue = 1
+        fade.duration = 0.16
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        picture.layer?.add(fade, forKey: "photoTransition")
     }
 
     func render() {

@@ -23,7 +23,7 @@ ET.SubElement(item, "title").text = f"果果看 {version}"
 ET.SubElement(item, f"{{{namespace}}}version").text = info["CFBundleVersion"]
 ET.SubElement(item, f"{{{namespace}}}shortVersionString").text = version
 ET.SubElement(item, f"{{{namespace}}}minimumSystemVersion").text = "27.0"
-ET.SubElement(item, "description").text = "文件启动先在后台解码，图片就绪后再显示窗口；支持关闭窗口后后台待命，修正欢迎按钮对比度。此版本尚未完成 Developer ID 公证。"
+ET.SubElement(item, "description").text = "全新海岛首页和橘子图标。概览可直接收藏，右侧缩略图跟随选图，窄窗口可从布局菜单切换视图。新增浏览、文件与快捷键、更新三个设置分页。此版本尚未完成 Developer ID 公证。"
 ET.SubElement(item, "enclosure", {"url": f"https://github.com/shaoyou11/GuoguoKan/releases/download/v{version}/{archive.name}", "length": str(archive.stat().st_size), "type": "application/octet-stream", f"{{{namespace}}}edSignature": signature})
 output = delivery / "appcast.xml"
 ET.ElementTree(rss).write(output, encoding="utf-8", xml_declaration=True)

@@ -36,6 +36,28 @@ final class CatalogTests: XCTestCase {
         XCTAssertEqual(library.filtered.count, 2)
     }
 
+    @MainActor func testQuickFavoritePreservesSelectionAndAdvancesWithinFilter() async throws {
+        let saved = UserDefaults.standard.object(forKey: "favorites")
+        defer { UserDefaults.standard.set(saved, forKey: "favorites") }
+        let folder = try fixtureFolder()
+        for name in ["first.tiff", "second.tiff"] { try makeImage(folder.appendingPathComponent(name)) }
+        let library = Library()
+        library.photos = try Catalog.scan([folder])
+        let first = library.photos[0], second = library.photos[1]
+        library.favorites = []
+        library.choose(first)
+        library.toggleFavorite(second)
+        XCTAssertEqual(library.selected, first.url)
+        library.toggleFavorite(first)
+        library.onlyFavorites = true
+        library.toggleFavorite()
+        XCTAssertEqual(library.selected, second.url)
+        library.toggleFavorite()
+        XCTAssertTrue(library.gallery)
+        XCTAssertTrue(library.filtered.isEmpty)
+        XCTAssertEqual(library.photos.count, 2)
+    }
+
     func testPortraitWindowFitsScreenWithoutWideLetterboxing() {
         let size = ImageWindowGeometry.contentSize(image: CGSize(width: 1320, height: 2868), available: CGSize(width: 1400, height: 850), scale: 2, sidebar: 0)
         XCTAssertEqual(size.height, 850, accuracy: 0.01)
