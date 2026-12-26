@@ -385,3 +385,54 @@ final class CatalogTests: XCTestCase {
         XCTAssertNil(missing)
     }
 }
+
+extension CatalogTests {
+    @MainActor func testResumeAfterRenameAndInsertion() async throws {
+        let folder = try fixtureFolder()
+        for n in 1...4 { try makeImage(folder.appendingPathComponent("IMG_\(n).tiff")) }
+        let model = Library()
+        model.photos = try Catalog.scan([folder])
+        model.choose(model.photos[2])
+        let newURL = folder.appendingPathComponent("IMG_9.tiff")
+        try FileManager.default.moveItem(at: model.photos[2].url, to: newURL)
+        try makeImage(folder.appendingPathComponent("IMG_0.tiff"))
+        let reopened = Library()
+        reopened.open([folder])
+        for _ in 0..<200 where reopened.busy { try await Task.sleep(for:.milliseconds(10)) }
+        XCTAssertFalse(reopened.gallery)
+        XCTAssertEqual(reopened.selected?.lastPathComponent, "IMG_9.tiff")
+        for _ in 0..<50 { reopened.move(1) }
+        XCTAssertEqual(reopened.selected?.lastPathComponent, "IMG_9.tiff")
+        reopened.choose(reopened.photos[0])
+        let old = try XCTUnwrap(reopened.returns.first)
+        reopened.goBack(old)
+        XCTAssertEqual(reopened.selected?.lastPathComponent, "IMG_9.tiff")
+    }
+
+    @MainActor func testFilteredRemovalAndFirstPhotoResume() throws {
+        let folder = try fixtureFolder()
+        for name in ["a1","b","a3"] { try makeImage(folder.appendingPathComponent(name+".tiff")) }
+        let model = Library()
+        model.photos = try Catalog.scan([folder])
+        model.selected = model.photos.first?.url
+        model.gallery = true
+        model.choose(model.photos[0])
+        XCTAssertEqual(Library().resume(model.photos)?.url, model.selected)
+        model.query = "a"
+        model.removeFromCatalog(model.photos[0])
+        XCTAssertEqual(model.selected?.lastPathComponent, "a3.tiff")
+    }
+
+    @MainActor func testCustomNavigationPersistenceAndConflict() {
+        let saved = UserDefaults.standard.object(forKey:"viewerKeys")
+        defer { UserDefaults.standard.set(saved,forKey:"viewerKeys") }
+        let model = Library()
+        model.bindings = ViewerAction.defaults
+        let j = RecordedShortcut(key:"j",modifiers:0)
+        XCTAssertTrue(model.assign(j,to:.next))
+        XCTAssertFalse(model.assign(j,to:.move))
+        XCTAssertEqual(Library().bindings["next"],j)
+        XCTAssertTrue(model.assign(nil,to:.next))
+        XCTAssertNil(Library().bindings["next"])
+    }
+}

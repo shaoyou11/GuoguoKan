@@ -39,7 +39,7 @@ struct Welcome: View {
                     .animation(reduced ? nil : .spring(duration: 0.48, bounce: 0.22), value: appeared)
                     .animation(reduced ? nil : .spring(duration: 0.32), value: targeted)
                 }
-                Text("果果看").font(.system(size: compact ? 22 : 32, weight: .bold, design: .rounded))
+                Text("特好看").font(.system(size: compact ? 22 : 32, weight: .bold, design: .rounded))
                 Text(targeted ? "松开即可查看" : "将图片或文件夹拖到这里").foregroundStyle(.secondary)
                 Button(action: library.openPanel) {
                     HStack(spacing: 10) {
@@ -48,6 +48,7 @@ struct Welcome: View {
                     }.padding(.horizontal, 24).frame(height: 38)
                         .foregroundStyle(Color.ink).background(Color.citrus, in: Capsule())
                 }.buttonStyle(.plain).padding(.top, compact ? 0 : 8)
+                if let mark = library.positions.first { Button("继续查看  " + mark.label) { library.goBack(mark) }.buttonStyle(.link) }
                 if !recent.isEmpty && geo.size.height > 240 {
                     Menu("最近打开") {
                         ForEach(Array(recent), id: \.self) { url in
@@ -155,7 +156,7 @@ struct StudioToolbar: View {
     private func activate(_ index: Int) {
         switch index {
         case 0:
-            if let photo = library.filtered.first(where: { $0.url == library.selected }) ?? library.filtered.first {
+            if let photo = library.filtered.first(where: { $0.url == library.selected }) {
                 library.choose(photo)
             }
             return
@@ -184,7 +185,7 @@ struct StudioToolbar: View {
         }.padding(2).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
             .animation(reduced ? nil : .spring(duration: 0.28, bounce: 0.12), value: mode)
     }
-    private var compactMenu: some View {
+    var compactMenu: some View {
         Menu("显示模式", systemImage: modes[mode].1) {
             ForEach(modes.indices, id: \.self) { index in
                 Button(modes[index].0, systemImage: modes[index].1) { activate(index) }
@@ -208,9 +209,9 @@ struct StudioToolbar: View {
             Button("打开", systemImage: "folder") { library.openPanel() }.help("打开（⌘O）")
             layouts
             Divider().frame(height: 15).padding(.horizontal, 4)
-            Button("上一张", systemImage: "chevron.left") { library.move(-1) }.help("上一张（↑）")
+            Button("上一张", systemImage: "chevron.left") { library.move(-1) }.help("上一张")
             Text(library.position).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            Button("下一张", systemImage: "chevron.right") { library.move(1) }.help("下一张（↓）")
+            Button("下一张", systemImage: "chevron.right") { library.move(1) }.help("下一张")
             if let photo = library.current { FavoriteButton(library: library, photo: photo) }
             Button("检查器", systemImage: library.showInfo ? "info.circle.fill" : "info.circle") { library.showInfo.toggle() }.help("图片信息（⌘I）")
             Button("导航栏", systemImage: library.showNavigation ? "sidebar.right.fill" : "sidebar.right") { library.showNavigation.toggle() }.help("缩略图导航")
@@ -245,13 +246,13 @@ struct StudioToolbar: View {
                     }
                 } else {
                     if geo.size.width >= (library.gallery ? 740 : 860) {
-                        Text(library.gallery ? library.current?.url.deletingLastPathComponent().lastPathComponent ?? "概览" : library.current?.url.lastPathComponent ?? "果果看")
+                        Text(library.gallery ? library.current?.url.deletingLastPathComponent().lastPathComponent ?? "概览" : library.current?.url.lastPathComponent ?? "特好看")
                             .font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                             .frame(width: min(200, geo.size.width * 0.16), alignment: .leading)
                     }
                     ScrollView(.horizontal, showsIndicators: false) { actions }
                 }
-                Button("设置", systemImage: "gearshape") { library.showSettings = true }.help("设置（⌘,）")
+                Button("设置", systemImage: "gearshape") { library.settings(0) }.help("设置（⌘,）")
             }
             .font(.system(size: 14, weight: .medium)).labelStyle(.iconOnly).buttonStyle(ViewerButtonStyle())
             .padding(.leading, 82).padding(.trailing, 12).frame(height: 44)

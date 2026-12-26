@@ -24,7 +24,7 @@ final class ToolbarTrackingView: NSView {
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .mouseExited]) { [weak self] event in
             guard let self, event.window === self.window, let window = self.window else { return event }
             let top = window.contentView?.bounds.height ?? window.frame.height
-            self.hoverChanged?(event.type != .mouseExited && event.locationInWindow.y >= top - 44)
+            self.hoverChanged?(event.type != .mouseExited && (event.locationInWindow.y >= top - 70 || event.locationInWindow.y < 116))
             return event
         }
     }

@@ -252,7 +252,7 @@ final class PhotoScrollView: NSScrollView {
             let direction = wheelDelta < 0 ? 1 : -1
             wheelDelta = 0
             gestureNavigated = true
-            if horizontal { navigateFolder?(direction) } else { navigate?(direction) }
+            if horizontal { if UserDefaults.standard.bool(forKey: "wheelFolders") { navigateFolder?(direction) } } else { navigate?(direction) }
         }
     }
     @objc private func pressZoom(_ recognizer: NSPressGestureRecognizer) {

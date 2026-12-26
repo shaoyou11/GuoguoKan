@@ -26,6 +26,7 @@ struct Photo: Identifiable, Sendable {
     let height: Int
     let bytes: Int
     let detail: String
+    var fileID: Int? = nil
     var created: Date? = nil
     var color: String = "未知"
     var ratio: CGFloat { CGFloat(max(width, 1)) / CGFloat(max(height, 1)) }
@@ -77,7 +78,7 @@ enum Catalog {
             if let exposure = exif[kCGImagePropertyExifExposureTime] as? Double { lines.append("曝光：\(exposure) 秒") }
             return Photo(url: url, width: swapped ? rawHeight : rawWidth, height: swapped ? rawWidth : rawHeight,
                          bytes: (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0,
-                         detail: lines.joined(separator: "\n"),
+                         detail: lines.joined(separator: "\n"), fileID: (try? url.resourceValues(forKeys: [.fileIdentifierKey]).fileIdentifier).map { Int(truncatingIfNeeded: $0) },
                          created: (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate),
                          color: [properties[kCGImagePropertyColorModel] as? String, properties[kCGImagePropertyProfileName] as? String].compactMap { $0 }.joined(separator: " "))
         }
@@ -126,7 +127,30 @@ final class ImageLoader: @unchecked Sendable {
 @MainActor @Observable
 final class Library {
     var photos: [Photo] = []
-    var selected: URL? { didSet { prefetchNeighbors() } }
+    var selected: URL? { didSet {
+        if selected != oldValue { savePosition() }
+        prefetchNeighbors()
+    } }
+    var busyOpening = false
+    var lastSelectionTime = Date()
+    var rememberPosition = UserDefaults.standard.object(forKey: "rememberPosition") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(rememberPosition, forKey: "rememberPosition")
+            if !rememberPosition { positions = []; returns = [] } else { savePosition() }
+        }
+    }
+    var positions: [ViewingMark] = Library.readMarks("folderPositions") {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(positions), forKey: "folderPositions") }
+    }
+    var returns: [ViewingMark] = Library.readMarks("previousLocations") {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(returns), forKey: "previousLocations") }
+    }
+    static func readMarks(_ key: String) -> [ViewingMark] {
+        (try? JSONDecoder().decode([ViewingMark].self, from: UserDefaults.standard.data(forKey: key) ?? Data())) ?? []
+    }
+    var settingsPage = 0
+    var bindings = ViewerAction.load() { didSet { UserDefaults.standard.set(try? JSONEncoder().encode(bindings), forKey: "viewerKeys") } }
+    func settings(_ tab: Int) { settingsPage = tab; shortcutError = nil; showSettings = true }
     var gallery = true
     var busy = false
     var launching = true
@@ -161,7 +185,7 @@ final class Library {
     var autoSize = UserDefaults.standard.object(forKey: "autoSize") as? Bool ?? true {
         didSet { UserDefaults.standard.set(autoSize, forKey: "autoSize") }
     }
-    var showNavigation = false
+    var showNavigation = UserDefaults.standard.object(forKey: "showFilm") as? Bool ?? true { didSet { UserDefaults.standard.set(showNavigation, forKey: "showFilm") } }
     var destinations: [URL] = (UserDefaults.standard.stringArray(forKey: "destinations") ?? []).map { URL(fileURLWithPath: $0) }
     var destinationSlots = UserDefaults.standard.dictionary(forKey: "destinationSlots") as? [String: Int] ?? [:]
     var recordedShortcuts = RecordedShortcut.read()
@@ -175,7 +199,7 @@ final class Library {
     private var request = UUID()
     private var prefetchTask: Task<Void, Never>?
     var zoomStatus: String?
-    var filtered: [Photo] { photos.filter { (query.isEmpty || $0.url.lastPathComponent.localizedCaseInsensitiveContains(query)) && (!onlyFavorites || favorites.contains($0.url.path)) } }
+    var filtered: [Photo] { if query.isEmpty && !onlyFavorites { return photos }; return photos.filter { (query.isEmpty || $0.url.lastPathComponent.localizedCaseInsensitiveContains(query)) && (!onlyFavorites || favorites.contains($0.url.path)) } }
     var current: Photo? { photos.first { $0.url == selected } }
     var position: String {
         guard let index = filtered.firstIndex(where: { $0.url == selected }) else { return "\(filtered.count) 张照片" }
@@ -198,12 +222,13 @@ final class Library {
         if panel.runModal() == .OK { open(panel.urls) }
     }
 
-    func open(_ urls: [URL]) {
+    func open(_ urls: [URL], restoring target: ViewingMark? = nil) {
         guard !urls.isEmpty else { return }
         let token = UUID()
         request = token
         busy = true
         launching = false
+        busyOpening = true
         photos = []
         selected = nil
         showInfo = false
@@ -232,8 +257,21 @@ final class Library {
                 let found = try await Task.detached(priority: .userInitiated) { try Catalog.scan(inputs) }.value
                 guard request == token else { return }
                 photos = found
-                selected = found.contains(where: { $0.url == first }) ? first : found.first?.url
-                gallery = !isSingleImage
+                let restored = !isSingleImage && urls.count == 1 ? resume(found, target: target) : nil
+                let explicit = found.first { $0.url == first }
+                if isSingleImage && explicit == nil {
+                    busyOpening = false
+                    busy = false
+                    selected = nil
+                    gallery = true
+                    error = "找不到指定的照片，请检查文件是否已移动。"
+                    presentWindow()
+                    return
+                }
+                selected = (explicit ?? restored ?? found.first)?.url
+                busyOpening = false
+                gallery = !isSingleImage && restored == nil
+                if !gallery { savePosition() }
                 rotation = 0
                 busy = false
                 if !presentedInitial { presentWindow() }
@@ -241,6 +279,7 @@ final class Library {
                 NSDocumentController.shared.noteNewRecentDocumentURL(first)
             } catch {
                 guard request == token else { return }
+                busyOpening = false
                 busy = false
                 self.error = "无法打开：\(error.localizedDescription)"
                 presentWindow()
@@ -248,7 +287,11 @@ final class Library {
         }
     }
 
-    func choose(_ photo: Photo) { selected = photo.url; rotation = 0; gallery = false }
+    func choose(_ photo: Photo) {
+        let unchanged = selected == photo.url
+        selected = photo.url; rotation = 0; gallery = false
+        if unchanged { savePosition() }
+    }
     func prefetchNeighbors() {
         prefetchTask?.cancel()
         guard let index = photos.firstIndex(where: { $0.url == selected }) else { return }
@@ -267,14 +310,25 @@ final class Library {
         else { NSApp.keyWindow?.performClose(nil) }
     }
     func move(_ delta: Int) {
+        guard !busyOpening else { return }
         let items = filtered
         guard !items.isEmpty else { return }
         guard let index = items.firstIndex(where: { $0.url == selected }) else {
-            selected = delta >= 0 ? items.first?.url : items.last?.url
+            guard let currentIndex = photos.firstIndex(where: { $0.url == selected }) else {
+                fileStatus = "当前位置已变化，请从位置菜单找回"; return
+            }
+            let urls = Set(items.map(\.url))
+            let offsets = photos.indices.filter { urls.contains(photos[$0].url) }
+            let next = delta > 0 ? offsets.first { $0 > currentIndex } : offsets.last { $0 < currentIndex }
+            guard let next else { fileStatus = "筛选范围已到边界"; return }
+            selected = photos[next].url
             rotation = 0
             return
         }
-        selected = items[min(max(index + delta, 0), items.count - 1)].url
+        guard items.indices.contains(index + delta) else {
+            fileStatus = delta > 0 ? "已是最后一张" : "已是第一张"; return
+        }
+        selected = items[index + delta].url
         rotation = 0
     }
     func zoom(_ action: String) {
@@ -295,11 +349,12 @@ final class Library {
                 guard request == token else { return }
                 guard let found else { fileStatus = "没有更多包含图片的同级文件夹"; return }
                 photos = found
-                selected = found.first?.url
+                fileStatus = nil
+                selected = (resume(found) ?? found.first)?.url
                 query = ""
                 onlyFavorites = false
                 rotation = 0
-                fileStatus = found.first?.url.deletingLastPathComponent().lastPathComponent
+                if fileStatus == nil { fileStatus = found.first?.url.deletingLastPathComponent().lastPathComponent }
             } catch { if request == token { self.error = error.localizedDescription } }
         }
     }
@@ -395,6 +450,20 @@ final class Library {
         UserDefaults.standard.set(destinations.map(\.path), forKey: "destinations")
     }
 
+    func removeFromCatalog(_ photo: Photo) {
+        guard let index = photos.firstIndex(where: { $0.url == photo.url }) else { return }
+        let visible = filtered
+        photos.remove(at: index)
+        guard selected == photo.url else { return }
+        if let i = visible.firstIndex(where: { $0.url == photo.url }), visible.count > 1 {
+            selected = visible[i + 1 < visible.count ? i + 1 : i - 1].url
+        } else {
+            query = ""; onlyFavorites = false
+            selected = photos.isEmpty ? nil : photos[min(index, photos.count - 1)].url
+        }
+        rotation = 0
+    }
+
     func trashCurrent() {
         guard !busy, let photo = current else { return }
         let alert = NSAlert()
@@ -405,16 +474,14 @@ final class Library {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         do {
             try FileManager.default.trashItem(at: photo.url, resultingItemURL: nil)
-            let index = photos.firstIndex(where: { $0.url == photo.url }) ?? 0
-            photos.removeAll { $0.url == photo.url }
-            selected = photos.isEmpty ? nil : photos[min(index, photos.count - 1)].url
-            rotation = 0
+            removeFromCatalog(photo)
         } catch { self.error = error.localizedDescription }
     }
 
     func recordShortcut(_ shortcut: RecordedShortcut?, folder: URL, move: Bool) -> Bool {
         let identifier = RecordedShortcut.identifier(folder, move: move)
         if let shortcut {
+            if bindings.values.contains(shortcut) { shortcutError = "已用于看图快捷键"; return false }
             if let message = shortcut.validationError { shortcutError = message; return false }
             if let title = shortcut.menuConflict(NSApp?.mainMenu) { shortcutError = "与“\(title)”的快捷键冲突。"; return false }
             if let conflict = recordedShortcuts.first(where: { $0.key != identifier && $0.value == shortcut }) {
@@ -457,6 +524,19 @@ final class Library {
 
     func transferFile(_ photo: Photo? = nil, to folder: URL, move: Bool) {
         guard !busy, let photo = photo ?? current else { return }
+        if move && UserDefaults.standard.object(forKey: "confirmMove") as? Bool != false {
+            let alert = NSAlert()
+            alert.messageText = "移动到「\(folder.lastPathComponent)」？"
+            alert.informativeText = "\(photo.url.lastPathComponent) 将从原位置移出。\n\(folder.path)"
+            alert.addButton(withTitle: "取消")
+            alert.addButton(withTitle: "改为拷贝")
+            alert.addButton(withTitle: "确认移动")
+            switch alert.runModal() {
+            case .alertSecondButtonReturn: transferFile(photo, to: folder, move: false); return
+            case .alertThirdButtonReturn: break
+            default: return
+            }
+        }
         rememberDestination(folder)
         busy = true
         let token = request
@@ -470,15 +550,9 @@ final class Library {
                     UserDefaults.standard.set(copiedPhotos, forKey: "copiedPhotos")
                 }
                 guard request == token else { return }
-                if move, let index = photos.firstIndex(where: { $0.url == photo.url }) {
-                    photos.remove(at: index)
-                    if selected == photo.url {
-                        selected = photos.isEmpty ? nil : photos[min(index, photos.count - 1)].url
-                        rotation = 0
-                    }
-                }
+                if move { removeFromCatalog(photo) }
                 busy = false
-                fileStatus = move ? "图片已移动" : "图片已拷贝"
+                fileStatus = (move ? "已移动到 " : "已拷贝到 ") + folder.lastPathComponent
             } catch {
                 guard request == token else { return }
                 busy = false

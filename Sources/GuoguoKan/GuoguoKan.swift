@@ -47,17 +47,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if Bundle.main.bundleIdentifier == "com.shaoyou11.guoguokan" {
                 _ = UpdateManager.shared
                 shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                    if let self, event.keyCode == 53, NSApp.keyWindow?.attachedSheet == nil,
+                    guard let self, event.window === viewerWindow, !library.showSettings else { return event }
+                    if event.keyCode == 53, NSApp.keyWindow?.attachedSheet == nil,
                        !(NSApp.keyWindow?.firstResponder is NSTextView) {
                         library.exitViewing()
                         return nil
                     }
-                    guard let self, !library.showSettings, NSApp.keyWindow?.attachedSheet == nil,
+                    guard NSApp.keyWindow?.attachedSheet == nil,
                           !(NSApp.keyWindow?.firstResponder is NSTextView), library.current != nil else { return event }
-                    let shortcut = RecordedShortcut(key: (event.charactersIgnoringModifiers ?? "").lowercased(), modifiers: event.modifierFlags.intersection([.command, .control, .option, .shift]).rawValue)
+                    let shortcut = RecordedShortcut.capture(event)
+                    if let action = ViewerAction.allCases.first(where: { library.bindings[$0.rawValue] == shortcut }) {
+                        if !library.busyOpening && (!event.isARepeat || action == .previous || action == .next) { action.run(library) }
+                        return nil
+                    }
                     for folder in library.destinations {
                         for move in [false, true] where library.recordedShortcuts[RecordedShortcut.identifier(folder, move: move)] == shortcut {
-                            library.transferFile(to: folder, move: move)
+                            if !event.isARepeat { library.transferFile(to: folder, move: move) }
                             return nil
                         }
                     }
@@ -83,7 +88,7 @@ struct GuoguoKanApp: App {
         }
         .commands {
             CommandGroup(replacing: .appSettings) {
-                Button("设置…") { delegate.library.presentWindow(); delegate.library.showSettings = true }.keyboardShortcut(",")
+                Button("设置…") { delegate.library.presentWindow(); delegate.library.settings(0) }.keyboardShortcut(",")
             }
             CommandGroup(after: .appInfo) {
                 Button("检查更新…") { UpdateManager.shared.check() }
@@ -92,11 +97,11 @@ struct GuoguoKanApp: App {
                 Button("打开图片或文件夹…") { delegate.library.openPanel() }.keyboardShortcut("o")
             }
             CommandMenu("图片文件") {
-                Button("拷贝") { delegate.library.copyFile() }.keyboardShortcut("c")
+                Button("拷贝") { delegate.library.copyFile() }.modifier(DestinationShortcut(shortcut: delegate.library.bindings["clipboard"]))
                     .disabled(delegate.library.current == nil)
-                Button("拷贝到文件夹…") { delegate.library.transferFile(move: false) }.keyboardShortcut("c", modifiers: [.command, .shift])
+                Button("拷贝到文件夹…") { delegate.library.transferFile(move: false) }.modifier(DestinationShortcut(shortcut: delegate.library.bindings["copy"]))
                     .disabled(delegate.library.current == nil || delegate.library.busy)
-                Button("移动到文件夹…") { delegate.library.transferFile(move: true) }.keyboardShortcut("m", modifiers: [.command, .shift])
+                Button("移动到文件夹…") { delegate.library.transferFile(move: true) }.modifier(DestinationShortcut(shortcut: delegate.library.bindings["move"]))
                     .disabled(delegate.library.current == nil || delegate.library.busy)
                 Menu("拷贝到常用目录") {
                     ForEach(delegate.library.destinations, id: \.self) { folder in
@@ -111,10 +116,10 @@ struct GuoguoKanApp: App {
             }
             CommandMenu("看图") {
                 Button("退出看图") { delegate.library.exitViewing() }.keyboardShortcut(.escape, modifiers: [])
-                Button("上一张") { delegate.library.move(-1) }.keyboardShortcut(.upArrow, modifiers: [])
-                Button("下一张") { delegate.library.move(1) }.keyboardShortcut(.downArrow, modifiers: [])
-                Button("上一个文件夹") { delegate.library.moveFolder(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
-                Button("下一个文件夹") { delegate.library.moveFolder(1) }.keyboardShortcut(.rightArrow, modifiers: [])
+                Button("上一张") { delegate.library.move(-1) }.modifier(DestinationShortcut(shortcut: delegate.library.bindings["previous"]))
+                Button("下一张") { delegate.library.move(1) }.modifier(DestinationShortcut(shortcut: delegate.library.bindings["next"]))
+                Button("上一个文件夹") { delegate.library.moveFolder(-1) }.modifier(DestinationShortcut(shortcut: delegate.library.bindings["backFolder"]))
+                Button("下一个文件夹") { delegate.library.moveFolder(1) }.modifier(DestinationShortcut(shortcut: delegate.library.bindings["forwardFolder"]))
                 Divider()
                 Button("单图 / 瀑布流") { delegate.library.gallery.toggle() }.keyboardShortcut("g")
                 Button("适应窗口") { delegate.library.zoom("fit") }.keyboardShortcut("0")
@@ -131,6 +136,8 @@ struct GuoguoKanApp: App {
 struct Viewer: View {
     @Bindable var library: Library
     @State private var targeted = false
+    @AppStorage("hideDelay") private var delay = 2.0
+    @AppStorage("tipAlpha") private var tip = 0.35
     @State private var toolbarHovered = false
     @State private var toolbarRevealed = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -147,7 +154,7 @@ struct Viewer: View {
                 } else if library.gallery {
                     Waterfall(library: library).transition(.opacity)
                 } else if let photo = library.current {
-                    Canvas(photo: photo, rotation: library.rotation, command: library.zoomCommand, action: library.zoomAction, animatePhotos: library.animatePhotos && !reduceMotion, resizeWindowOnZoom: library.autoSize && !library.showNavigation, scrollNavigation: library.scrollNavigation, reportZoom: { library.zoomStatus = $0 }, navigate: library.move, navigateFolder: library.moveFolder)
+                    Canvas(photo: photo, rotation: library.rotation, command: library.zoomCommand, action: library.zoomAction, animatePhotos: library.animatePhotos && !reduceMotion, resizeWindowOnZoom: library.autoSize, scrollNavigation: library.scrollNavigation, reportZoom: { library.zoomStatus = $0 }, navigate: library.move, navigateFolder: library.moveFolder)
                 }
                 if library.busy && library.current == nil {
                     ProgressView("正在处理…").padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -156,11 +163,8 @@ struct Viewer: View {
             .ignoresSafeArea(.container, edges: [])
             .overlay(alignment: .bottom) {
                 if immersive {
-                    HoverCaption(library: library)
+                    DarkroomBottom(library: library, visible: controlsVisible)
                 }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if immersive, let photo = library.current { CopyBadge(library: library, photo: photo).padding(8) }
             }
             .contextMenu {
                 ControlGroup {
@@ -179,18 +183,18 @@ struct Viewer: View {
                 }.controlGroupStyle(.palette)
                 Divider()
                 Button("显示检查器", systemImage: "info.circle") { library.showInfo.toggle() }.keyboardShortcut("i")
-                Button("拷贝", systemImage: "doc.on.doc") { library.copyFile() }.keyboardShortcut("c")
+                Button("拷贝", systemImage: "doc.on.doc") { library.copyFile() }
                 CopyDestinationMenu(library: library, photo: library.current)
                 Menu("移动", systemImage: "folder") {
                     Button(library.favorites.contains(library.current?.url.path ?? "") ? "取消收藏" : "收藏", systemImage: "star") { library.toggleFavorite() }
                     Divider()
-                    Button("移动到文件夹…") { library.transferFile(move: true) }.keyboardShortcut("m", modifiers: [.command, .shift])
+                    Button("移动到文件夹…") { library.transferFile(move: true) }
                     ForEach(library.destinations, id: \.self) { folder in
                         DestinationButton(library: library, folder: folder, move: true)
                     }
                     Divider()
                     Button("添加文件夹…", systemImage: "plus") { library.addDestination() }
-                    Button("设置文件夹快捷键…") { library.showSettings = true }
+                    Button("设置文件夹快捷键…") { library.settings(0) }
                 }
                 if let photo = library.current {
                     Button("在 Finder 中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([photo.url]) }
@@ -239,11 +243,11 @@ struct Viewer: View {
                     }
                     Button("添加脚本…") { library.addCustomScript() }
                 }
-                Button("设置…", systemImage: "gearshape") { library.showSettings = true }.keyboardShortcut(",")
+                Button("设置…", systemImage: "gearshape") { library.settings(0) }.keyboardShortcut(",")
                 Button("移到废纸篓", systemImage: "trash") { library.trashCurrent() }
                 Button("关闭", systemImage: "xmark") { NSApp.keyWindow?.performClose(nil) }
             }
-            if library.showNavigation && !library.photos.isEmpty {
+            if library.gallery && library.showNavigation && !library.photos.isEmpty {
                 Filmstrip(library: library).padding(.top, immersive ? 44 : 0)
             }
         }
@@ -263,7 +267,7 @@ struct Viewer: View {
         .overlay { if targeted { RoundedRectangle(cornerRadius: 14).stroke(Color.citrus, style: StrokeStyle(lineWidth: 3, dash: [9, 6])).padding(8).allowsHitTesting(false) } }
         .overlay(alignment: .bottom) {
             if let status = library.fileStatus {
-                Text(status).font(.callout).padding(12).background(.regularMaterial, in: Capsule()).padding(.bottom, 56)
+                Text(status).font(.callout).padding(12).hud(tip, library.glassControls).padding(.bottom, controlsVisible ? 96 : 54)
                     .task(id: status) {
                         try? await Task.sleep(for: .seconds(3))
                         if !Task.isCancelled { library.fileStatus = nil }
@@ -274,7 +278,7 @@ struct Viewer: View {
         .overlay(alignment: .topLeading) {
             if immersive, let zoom = library.zoomStatus {
                 Text(zoom).font(.system(size: 12, weight: .medium)).padding(.horizontal, 12).padding(.vertical, 7)
-                    .background { ControlMaterial(glass: library.glassControls).clipShape(Capsule()) }
+                    .hud(tip, library.glassControls)
                     .padding(.top, 48).padding(.leading, 12).allowsHitTesting(false)
                     .task(id: zoom) {
                         try? await Task.sleep(for: .seconds(1))
@@ -289,15 +293,16 @@ struct Viewer: View {
             }
         }
         .overlay(alignment: .top) {
-            StudioToolbar(library: library)
+            Group { if immersive { DarkroomBar(library: library) } else { StudioToolbar(library: library) } }
             .offset(y: controlsVisible || reduceMotion ? 0 : -10)
             .opacity(controlsVisible ? 1 : 0)
             .allowsHitTesting(controlsVisible)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: controlsVisible)
         }
-        .task(id: toolbarHovered) {
+        .task(id: [toolbarHovered, immersive, library.showSettings]) {
+            toolbarRevealed = true
             guard !toolbarHovered else { return }
-            try? await Task.sleep(for: .milliseconds(900))
+            try? await Task.sleep(for: .seconds(delay))
             if !Task.isCancelled { toolbarRevealed = false }
         }
         .ignoresSafeArea(.container, edges: .top)
@@ -428,32 +433,5 @@ struct Thumbnail: View {
             image = loaded
             failed = loaded == nil
         }
-    }
-}
-
-
-struct HoverCaption: View {
-    @Bindable var library: Library
-    @State private var hovering = false
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    var body: some View {
-        HStack {
-            Button { library.move(-1) } label: { Image(systemName: "chevron.left") }.help("上一张")
-            Spacer()
-            if let photo = library.current {
-                Text("\(photo.url.lastPathComponent) · \(photo.width) × \(photo.height) · \(library.position)")
-                    .font(.caption).lineLimit(1)
-            }
-            Spacer()
-            Button { library.move(1) } label: { Image(systemName: "chevron.right") }.help("下一张")
-        }.buttonStyle(ViewerButtonStyle()).padding(12).frame(height: 38)
-        .frame(maxWidth: 540)
-        .background(.regularMaterial, in: Capsule())
-        .padding(.horizontal, 10).padding(.bottom, 8)
-        .offset(y: hovering || reduced ? 0 : 6)
-        .animation(reduced ? nil : .easeOut(duration: 0.18), value: hovering)
-        .opacity(hovering ? 1 : 0)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
     }
 }

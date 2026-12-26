@@ -23,7 +23,7 @@ struct ImageWindowConfiguration: NSViewRepresentable {
         let pinned = library.pinned
         let autoSize = library.autoSize
         let rotation = library.rotation
-        let sidebar: CGFloat = library.showNavigation ? 126 : 0
+        let sidebar: CGFloat = 0
         let readyForWelcome = photo == nil && !library.busy && !library.launching
         let key = "\(photo?.url.path ?? "")|\(gallery)|\(rotation)|\(sidebar)|\(autoSize)|\(library.windowFitRequest)|\(readyForWelcome)"
         let coordinator = context.coordinator
@@ -32,7 +32,7 @@ struct ImageWindowConfiguration: NSViewRepresentable {
             window.titlebarAppearsTransparent = true
             window.isMovableByWindowBackground = readyForWelcome
             window.level = pinned ? .floating : .normal
-            window.title = photo?.url.lastPathComponent ?? "果果看"
+            window.title = photo?.url.lastPathComponent ?? "特好看"
             for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
                 window.standardWindowButton(type)?.isHidden = !controlsVisible
             }

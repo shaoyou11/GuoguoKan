@@ -3,7 +3,7 @@ import SwiftUI
 struct DestinationShortcut: ViewModifier {
     let shortcut: RecordedShortcut?
     func body(content: Content) -> some View {
-        if let shortcut, let key = shortcut.key.first {
+        if let shortcut, !shortcut.flags.isEmpty, let key = shortcut.key.first {
             content.keyboardShortcut(KeyEquivalent(key), modifiers: shortcut.swiftModifiers)
         } else {
             content
