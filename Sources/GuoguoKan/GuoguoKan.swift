@@ -154,7 +154,7 @@ struct Viewer: View {
                 } else if library.gallery {
                     Waterfall(library: library).transition(.opacity)
                 } else if let photo = library.current {
-                    Canvas(photo: photo, rotation: library.rotation, command: library.zoomCommand, action: library.zoomAction, animatePhotos: library.animatePhotos && !reduceMotion, resizeWindowOnZoom: library.autoSize, scrollNavigation: library.scrollNavigation, reportZoom: { library.zoomStatus = $0 }, navigate: library.move, navigateFolder: library.moveFolder)
+                    Canvas(photo: photo, index: library.photos.firstIndex(where: { $0.url == photo.url }) ?? 0, rotation: library.rotation, command: library.zoomCommand, action: library.zoomAction, animatePhotos: library.animatePhotos && !reduceMotion, resizeWindowOnZoom: library.autoSize, scrollNavigation: library.scrollNavigation, reportZoom: { library.zoomStatus = $0 }, navigate: library.move, navigateFolder: library.moveFolder)
                 }
                 if library.busy && library.current == nil {
                     ProgressView("正在处理…").padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))

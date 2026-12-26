@@ -23,7 +23,7 @@ ET.SubElement(item, "title").text = f"特好看 {version}"
 ET.SubElement(item, f"{{{namespace}}}version").text = info["CFBundleVersion"]
 ET.SubElement(item, f"{{{namespace}}}shortVersionString").text = version
 ET.SubElement(item, f"{{{namespace}}}minimumSystemVersion").text = "27.0"
-ET.SubElement(item, "description").text = "果果看更名为特好看。新增按文件夹记忆浏览位置、快捷键录入、透明工具栏和快捷归档。此版本尚未完成 Developer ID 公证。"
+ET.SubElement(item, "description").text = "新增双向滑动翻页，快速连翻时自动缩短过渡。设置中可切换淡入或关闭动效。已通过 Apple 公证。"
 ET.SubElement(item, "enclosure", {"url": f"https://github.com/shaoyou11/GuoguoKan/releases/download/v{version}/{archive.name}", "length": str(archive.stat().st_size), "type": "application/octet-stream", f"{{{namespace}}}edSignature": signature})
 output = delivery / "appcast.xml"
 ET.ElementTree(rss).write(output, encoding="utf-8", xml_declaration=True)

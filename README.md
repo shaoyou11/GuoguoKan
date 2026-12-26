@@ -10,7 +10,7 @@
 
 ## 开始看图
 
-解压 Release 中的 `GuoguoKan-版本号-arm64.zip`，将「特好看」放入本机「应用程序」文件夹。当前为预览版，使用 ad-hoc 签名，尚未完成 Developer ID 公证。0.6.0 及以上版本可在应用菜单或设置里选择「检查更新」，自动检查默认关闭。
+解压 Release 中的 `GuoguoKan-版本号-arm64.zip`，将「特好看」放入本机「应用程序」文件夹。0.8.0 使用 ad-hoc 签名，尚未完成 Developer ID 公证。0.6.0 及以上版本可在应用菜单或设置里选择「检查更新」，自动检查默认关闭。
 
 把图片或文件夹拖进窗口，或按 ⌘O 打开。首页会列出系统提供的最近打开记录。打开文件夹时只读取当前层级。
 
@@ -29,6 +29,8 @@
 移到窗口顶边或底边唤出工具栏和缩略图。在「设置 → 外观」可分别调整顶部、底部与提示的透明度。检查器浮在画面上，显示文件信息、可用的 EXIF 和分享入口。旋转只影响预览。
 
 ![单图查看、缩略图导航与浮动检查器](docs/images/viewer.png)
+
+下一张从右侧滑入，上一张从左侧滑入。连续快翻时过渡会缩短。「设置 → 浏览」可改为淡入或关闭翻页动画，也会跟随系统减少动态效果设置。
 
 双击切换适应窗口和实际像素。长按临时放大，松开恢复。触控板支持捏合缩放，放大后可拖动或滚动平移。适应窗口时，纵向滚动切图，横向滚动切文件夹需要在浏览设置中开启。关闭滚轮切图后仍可按住 Shift 或 Command 滚动缩放。
 
@@ -69,6 +71,6 @@ swift test --scratch-path "$HOME/Library/Caches/GuoguoKan-build"
 bash build.sh
 ```
 
-默认输出到 `~/Library/Caches/GuoguoKan-delivery.noindex`，可通过 `GUOGUOKAN_OUTPUT_DIR` 修改。GitHub Actions 在主分支和拉取请求上运行测试与构建，推送匹配版本的标签后发布安装包、SHA-256 校验文件和签名更新清单。
+默认输出到 `~/Library/Caches/GuoguoKan-delivery.noindex`，可通过 `GUOGUOKAN_OUTPUT_DIR` 修改。GitHub Actions 在主分支和拉取请求上运行测试与构建，发布标签仅通过 mac-release 环境读取签名和公证凭据。先签署内嵌组件和主应用，再提交 Apple 公证。只有公证通过、票据装订并通过 Gatekeeper 检查后，才发布安装包、SHA-256 校验文件和 Sparkle 签名更新清单。
 
 更新组件使用 [Sparkle](LICENSES/Sparkle.txt)。另见[参考资料](参考资料.md)。

@@ -13,6 +13,7 @@ final class CenteredClipView: NSClipView {
 
 struct Canvas: NSViewRepresentable {
     let photo: Photo
+    let index: Int
     let rotation: Int
     let command: Int
     let action: String
@@ -33,7 +34,7 @@ struct Canvas: NSViewRepresentable {
         view.reportZoom = reportZoom
         view.navigate = navigate
         view.navigateFolder = navigateFolder
-        view.load(photo)
+        view.load(photo, index: index)
         return view
     }
     func updateNSView(_ view: PhotoScrollView, context: Context) {
@@ -45,7 +46,7 @@ struct Canvas: NSViewRepresentable {
         view.scrollNavigation = scrollNavigation
         if view.loadedURL != photo.url {
             view.rotation = rotation
-            view.load(photo)
+            view.load(photo, index: index)
         } else if view.rotation != rotation { view.rotation = rotation; view.render() }
         if view.lastCommand != command { view.lastCommand = command; view.apply(action) }
     }
@@ -106,7 +107,35 @@ final class PhotoScrollView: NSScrollView {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func load(_ photo: Photo) {
+    private var lastIndex: Int?
+    private var lastTurn = -Double.infinity
+    private weak var previousFrame: CALayer?
+    private(set) var direction = 0
+    private var motionEnabled: Bool {
+        animatePhotos && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    func load(_ photo: Photo, index: Int? = nil) {
+        previousFrame?.removeFromSuperlayer()
+        previousFrame = nil
+        contentView.layer?.removeAnimation(forKey: "pageIn")
+        direction = 0
+        if let index, let lastIndex, index != lastIndex, motionEnabled,
+           UserDefaults.standard.string(forKey: "pageEffect") != "fade",
+           loadedURL?.deletingLastPathComponent() == photo.url.deletingLastPathComponent() {
+            direction = index > lastIndex ? 1 : -1
+            if fitting, let old = picture.image {
+                wantsLayer = true
+                let outgoing = CALayer()
+                outgoing.contents = old.layerContents(forContentsScale: window?.backingScaleFactor ?? 2)
+                outgoing.contentsGravity = .resizeAspect
+                outgoing.frame = contentView.frame
+                outgoing.contentsScale = window?.backingScaleFactor ?? 2
+                layer?.addSublayer(outgoing)
+                previousFrame = outgoing
+            }
+        }
+        lastIndex = index
         loadedURL = photo.url
         picture.layer?.removeAllAnimations()
         picture.image = nil
@@ -128,6 +157,8 @@ final class PhotoScrollView: NSScrollView {
         loadingIndicatorTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled, let self, displayedImageURL == nil, loadedURL == photo.url else { return }
+            previousFrame?.removeFromSuperlayer()
+            previousFrame = nil
             status.stringValue = "正在读取图片…"
         }
         task = Task { [weak self] in
@@ -137,14 +168,44 @@ final class PhotoScrollView: NSScrollView {
             decoded = image
             displayedImageURL = image == nil ? nil : photo.url
             status.stringValue = image == nil ? "这张图片无法解码" : ""
-            if image == nil { picture.image = nil }
+            if image == nil { picture.image = nil; previousFrame?.removeFromSuperlayer(); previousFrame = nil }
             render()
             if image != nil { revealPhoto() }
         }
     }
 
     private func revealPhoto() {
-        guard animatePhotos, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let outgoing = previousFrame
+        previousFrame = nil
+        guard motionEnabled else { outgoing?.removeFromSuperlayer(); return }
+        let now = CACurrentMediaTime()
+        let rapid = now - lastTurn < 0.14
+        lastTurn = now
+        if direction != 0, contentSize.width > 0 {
+            contentView.wantsLayer = true
+            let distance = CGFloat(direction) * (contentSize.width + 6)
+            let duration = rapid ? 0.085 : 0.235
+            func slide(_ start: CGFloat, _ end: CGFloat) -> CABasicAnimation {
+                let animation = CABasicAnimation(keyPath: "transform.translation.x")
+                animation.fromValue = start
+                animation.toValue = end
+                animation.duration = duration
+                animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.75, 0.25, 1)
+                return animation
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if let outgoing {
+                outgoing.transform = CATransform3DMakeTranslation(-distance, 0, 0)
+                outgoing.add(slide(0, -distance), forKey: "pageOut")
+                CATransaction.setCompletionBlock { outgoing.removeFromSuperlayer() }
+                previousFrame = outgoing
+            }
+            contentView.layer?.add(slide(distance, 0), forKey: "pageIn")
+            CATransaction.commit()
+            return
+        }
+        outgoing?.removeFromSuperlayer()
         picture.wantsLayer = true
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0.32

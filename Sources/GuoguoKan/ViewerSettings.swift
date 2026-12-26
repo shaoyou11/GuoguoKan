@@ -50,6 +50,7 @@ struct CopyBadge: View {
 }
 
 struct ViewerSettings: View {
+    @AppStorage("pageEffect") var effect = "slide"
     @AppStorage("wheelFolders") var wheelFolders = false
     @AppStorage("confirmMove") var confirmMove = true
     @AppStorage("hideDelay") var delay = 2.0
@@ -128,7 +129,13 @@ struct ViewerSettings: View {
                         Text("再次打开图片时直接看图；⌘Q 可完全退出。").font(.caption).foregroundStyle(.secondary)
                         Toggle("自动隐藏看图控件", isOn: $library.autoHideToolbar)
                         Text("鼠标移到顶边或底边显示，离开后自动收起，不改变图片位置。").font(.caption).foregroundStyle(.secondary)
-                        Toggle("切换图片时淡入", isOn: $library.animatePhotos)
+                        Toggle("翻页动画", isOn: $library.animatePhotos)
+                        if library.animatePhotos {
+                            Picker("切换方式", selection: $effect) {
+                                Text("左右滑动").tag("slide")
+                                Text("淡入").tag("fade")
+                            }.pickerStyle(.segmented)
+                        }
                         Toggle("滚轮切换图片", isOn: $library.scrollNavigation)
                         Text("关闭后滚轮不切图；放大后的平移、触控板捏合及 Shift / Command 滚轮缩放仍可使用。").font(.caption).foregroundStyle(.secondary)
                         Toggle("左右滚动切换文件夹", isOn: $wheelFolders).disabled(!library.scrollNavigation)

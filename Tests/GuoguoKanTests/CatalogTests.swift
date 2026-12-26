@@ -436,3 +436,27 @@ extension CatalogTests {
         XCTAssertNil(Library().bindings["next"])
     }
 }
+
+extension CatalogTests {
+    @MainActor func testDirectionalPagingAndCancellation() async throws {
+        let folder = try fixtureFolder()
+        for i in 0...2 { try makeImage(folder.appendingPathComponent("turn\(i).tiff")) }
+        let items = try Catalog.scan([folder])
+        for photo in items { _ = await ImageLoader.shared.image(photo.url, pixels: max(photo.width, photo.height)) }
+        let view = PhotoScrollView(frame: NSRect(x:0,y:0,width:680,height:440))
+        view.load(items[0],index:0)
+        XCTAssertEqual(view.direction,0)
+        view.load(items[2],index:2)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            XCTAssertEqual(view.direction,1)
+            XCTAssertNotNil(view.contentView.layer?.animation(forKey:"pageIn"))
+        }
+        view.load(items[1],index:1)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { XCTAssertEqual(view.direction,-1) }
+        view.animatePhotos = false
+        view.load(items[0],index:0)
+        XCTAssertEqual(view.direction,0)
+        XCTAssertNil(view.contentView.layer?.animation(forKey:"pageIn"))
+        XCTAssertEqual(view.displayedImageURL,items[0].url)
+    }
+}
