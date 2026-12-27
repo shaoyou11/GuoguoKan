@@ -1,5 +1,8 @@
 name: 续查特好看公证
 on:
+  workflow_run:
+    workflows: ["编译特好看"]
+    types: [completed]
   schedule:
     - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
@@ -10,6 +13,13 @@ permissions:
 
 jobs:
   scan:
+    # Only original pushes can trigger immediate follow-up. A resumed build
+    # is a workflow_dispatch, so it cannot start a recursive dispatch loop.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
