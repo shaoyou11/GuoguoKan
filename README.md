@@ -10,7 +10,7 @@
 
 ## 开始看图
 
-解压 Release 中的 `GuoguoKan-版本号-arm64.zip`，将「特好看」放入本机「应用程序」文件夹。0.8.0 使用 ad-hoc 签名，尚未完成 Developer ID 公证。0.6.0 及以上版本可在应用菜单或设置里选择「检查更新」，自动检查默认关闭。
+解压 Release 中的 `GuoguoKan-版本号-arm64.zip`，将「特好看」放入本机「应用程序」文件夹。从 0.8.1 起，正式版使用 Developer ID 签名并通过 Apple 公证。0.6.0 及以上版本可在应用菜单或设置里选择「检查更新」，自动检查默认关闭。
 
 把图片或文件夹拖进窗口，或按 ⌘O 打开。首页会列出系统提供的最近打开记录。打开文件夹时只读取当前层级。
 
@@ -74,3 +74,9 @@ bash build.sh
 默认输出到 `~/Library/Caches/GuoguoKan-delivery.noindex`，可通过 `GUOGUOKAN_OUTPUT_DIR` 修改。GitHub Actions 在主分支和拉取请求上运行测试与构建，发布标签仅通过 mac-release 环境读取签名和公证凭据。先签署内嵌组件和主应用，再提交 Apple 公证。只有公证通过、票据装订并通过 Gatekeeper 检查后，才发布安装包、SHA-256 校验文件和 Sparkle 签名更新清单。
 
 更新组件使用 [Sparkle](LICENSES/Sparkle.txt)。另见[参考资料](参考资料.md)。
+
+### GitHub 自动续查公证
+
+推送与 Info.plist 版本一致的 v 标签后，GitHub 先将签名包、校验值和提交信息保存在未公开的 Release 草稿中。Apple 处理中时，构建机即可退出。默认分支的「续查特好看公证」每 15 分钟扫描一次，也可手动运行。实际启动时间受 GitHub 调度影响。
+
+续查在原标签和 mac-release 环境运行，只查原申请。通过后校验并装订原包，验证 Gatekeeper 和 Sparkle 签名文件，再公开安装包、校验文件与更新清单。已发布的版本不会覆盖。被拒的草稿保留供排查，不会自动重新提交。不要手动公开待公证草稿。

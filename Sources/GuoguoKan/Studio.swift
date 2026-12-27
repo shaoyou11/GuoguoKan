@@ -9,60 +9,64 @@ extension Color {
 struct Welcome: View {
     let library: Library
     let targeted: Bool
-    private static let coast = Bundle.main.url(forResource: "Coast", withExtension: "png")
-        .flatMap { NSImage(contentsOf: $0) } ?? NSApp.applicationIconImage!
-    @State private var appeared = false
+    private static let beacon = Bundle.main.url(forResource: "Beacon", withExtension: "png")
+        .flatMap { NSImage(contentsOf: $0) }
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @Environment(\.colorScheme) private var scheme
-    private var expanded: Bool { appeared || reduced }
 
     var body: some View {
         GeometryReader { geo in
-            let compact = geo.size.height < 380
+            let compact = geo.size.height < 340 || geo.size.width < 400
+            let inset = min(64, geo.size.width * 0.068)
             let recent = NSDocumentController.shared.recentDocumentURLs.prefix(8)
-            VStack(spacing: compact ? 8 : 15) {
-                if !compact {
-                    ZStack {
-                        ForEach([-1, 1], id: \.self) { direction in
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(direction == 1 ? Color.citrus : Color.mint)
-                                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.8), lineWidth: 4))
-                                .rotationEffect(.degrees(expanded ? Double(direction) * (targeted && !reduced ? 22 : 13) : 0))
-                                .offset(x: expanded ? CGFloat(direction) * 19 : 0)
-                        }
-                        Image(nsImage: Self.coast).resizable().clipShape(RoundedRectangle(cornerRadius: 8))
-                            .padding(5).background(.white, in: RoundedRectangle(cornerRadius: 12))
-                            .shadow(color: .black.opacity(0.16), radius: 9, y: 5)
-                            .offset(y: targeted && !reduced ? -12 : 0)
+            ZStack(alignment: .bottomLeading) {
+                Color.ink
+                if let beacon = Self.beacon {
+                    Image(nsImage: beacon).resizable().scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height, alignment: .trailing)
+                        .scaleEffect(targeted && !reduced ? 1.035 : 1, anchor: .trailing)
+                        .clipped().allowsHitTesting(false)
+                }
+                LinearGradient(colors: [.clear, .black.opacity(compact ? 0.68 : 0.38)],
+                               startPoint: .center, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: compact ? 8 : 14) {
+                    HStack(spacing: compact ? 8 : 13) {
+                        Image(systemName: "viewfinder")
+                            .font(.system(size: compact ? 24 : 39, weight: .medium))
+                            .overlay(Circle().fill(Color.citrus).frame(width: compact ? 9 : 15))
+                            .scaleEffect(targeted && !reduced ? 1.12 : 1)
+                            .accessibilityHidden(true)
+                        Text("特好看").font(.system(size: compact ? 25 : 42, weight: .semibold))
                     }
-                    .frame(width: 150, height: 108).padding(.bottom, 14)
-                    .animation(reduced ? nil : .spring(duration: 0.48, bounce: 0.22), value: appeared)
-                    .animation(reduced ? nil : .spring(duration: 0.32), value: targeted)
-                }
-                Text("特好看").font(.system(size: compact ? 22 : 32, weight: .bold, design: .rounded))
-                Text(targeted ? "松开即可查看" : "将图片或文件夹拖到这里").foregroundStyle(.secondary)
-                Button(action: library.openPanel) {
-                    HStack(spacing: 10) {
-                        Label("打开", systemImage: "folder.fill").fontWeight(.semibold)
-                        Text("⌘O").font(.caption.bold()).opacity(0.7)
-                    }.padding(.horizontal, 24).frame(height: 38)
-                        .foregroundStyle(Color.ink).background(Color.citrus, in: Capsule())
-                }.buttonStyle(.plain).padding(.top, compact ? 0 : 8)
-                if let mark = library.positions.first { Button("继续查看  " + mark.label) { library.goBack(mark) }.buttonStyle(.link) }
-                if !recent.isEmpty && geo.size.height > 240 {
-                    Menu("最近打开") {
-                        ForEach(Array(recent), id: \.self) { url in
-                            Button(url.lastPathComponent) { library.open([url]) }.help(url.path)
+                    Text(targeted ? "松开即可查看" : "将图片或文件夹拖到这里")
+                        .font(.system(size: compact ? 12 : 15)).foregroundStyle(.white.opacity(0.84))
+                    HStack(spacing: 16) {
+                        Button(action: library.openPanel) {
+                            HStack(spacing: 10) {
+                                Label("打开", systemImage: "folder").fontWeight(.medium)
+                                if geo.size.width >= 340 { Text("⌘O").opacity(0.68) }
+                            }.padding(.horizontal, compact ? 14 : 20).frame(height: compact ? 32 : 40)
+                                .foregroundStyle(Color.ink).background(Color.citrus, in: Capsule())
+                        }.buttonStyle(.plain)
+                        if !recent.isEmpty {
+                            Menu("最近打开") {
+                                ForEach(Array(recent), id: \.self) { url in
+                                    Button(url.lastPathComponent) { library.open([url]) }.help(url.path)
+                                }
+                            }.menuStyle(.borderlessButton).fixedSize()
                         }
-                    }.menuStyle(.borderlessButton).fixedSize().foregroundStyle(.secondary)
-                }
+                    }.padding(.top, compact ? 0 : 9)
+                    if let mark = library.positions.first {
+                        Button { library.goBack(mark) } label: {
+                            Label("继续查看  " + mark.label, systemImage: "clock.arrow.circlepath")
+                                .font(.callout.monospacedDigit()).lineLimit(1).truncationMode(.middle)
+                        }.buttonStyle(.plain).foregroundStyle(.white.opacity(0.85))
+                    }
+                }.padding(.horizontal, inset).padding(.bottom, compact ? 16 : min(64, geo.size.height * 0.105))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .environment(\.colorScheme, .dark)
+            .foregroundStyle(.white)
+            .animation(reduced ? nil : .easeOut(duration: 0.28), value: targeted)
         }
-        .padding(.top, 34)
-        .background(RadialGradient(colors: [.citrus.opacity(0.13), .clear], center: UnitPoint(x: 0.5, y: 0.34), startRadius: 8, endRadius: 310))
-        .background(scheme == .dark ? Color.ink : Color(red: 0.99, green: 0.98, blue: 0.96))
-        .onAppear { appeared = true }
     }
 }
 
@@ -138,6 +142,7 @@ struct Filmstrip: View {
 }
 
 struct StudioToolbar: View {
+    @Environment(\.colorScheme) private var scheme
     @Bindable var library: Library
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -252,7 +257,10 @@ struct StudioToolbar: View {
                     }
                     ScrollView(.horizontal, showsIndicators: false) { actions }
                 }
-                Button("设置", systemImage: "gearshape") { library.settings(0) }.help("设置（⌘,）")
+                Button("设置", systemImage: "gearshape") { library.settings(0) }
+                    .help("设置（⌘,）")
+                    .background { if library.photos.isEmpty { Circle().fill(.black.opacity(0.26)) } }
+                    .environment(\.colorScheme, library.photos.isEmpty ? .dark : scheme)
             }
             .font(.system(size: 14, weight: .medium)).labelStyle(.iconOnly).buttonStyle(ViewerButtonStyle())
             .padding(.leading, 82).padding(.trailing, 12).frame(height: 44)

@@ -1,0 +1,22 @@
+name: 续查特好看公证
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write # Draft releases are visible only to push-capable tokens.
+  actions: write
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: 仅为待处理的公证草稿启动原标签任务
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 Scripts/notary_release.py scan

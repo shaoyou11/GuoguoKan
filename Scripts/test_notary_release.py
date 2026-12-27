@@ -1,0 +1,103 @@
+"""No credentials or network required. Exercise the actual release state transitions."""
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import notary_release as n
+
+
+class NotaryTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.out = Path(folder.name)
+        self.state = dict(phase="pending", tag=n.TAG, sha="abc", id="12345678-1234-1234-1234-123456789012",
+                          archive="pending.zip", checksum="0"*64)
+        self.release = dict(id=42, tag_name=n.TAG, draft=True, assets=[], prerelease=False,
+                            author={"login":"github-actions[bot]"})
+        self.save(self.release, self.state)
+        for ctx in [patch.object(n, "OUT", self.out), patch.object(n, "SHA", "abc"),
+                    patch.object(n, "releases", return_value=[self.release]),
+                    patch.object(n, "save", side_effect=self.save),
+                    patch.dict(os.environ, GITHUB_REF="refs/tags/"+n.TAG, RESUME="true",
+                               GITHUB_OUTPUT=str(self.out/"result"))]:
+            ctx.start()
+            self.addCleanup(ctx.stop)
+
+    def save(self, release, state):
+        release["body"] = n.MARKER + json.dumps(state)
+
+    def info(self, status):
+        return dict(id=self.state["id"], name=self.state["archive"], status=status)
+
+    def test_pending_and_later_approval(self):
+        with patch.object(n, "apple", side_effect=[self.info("In Progress"),self.info("Accepted")]) as apple:
+            self.assertFalse(n.poll(self.release, self.state))
+            self.assertTrue(n.poll(self.release, n.state_of(self.release)))
+            self.assertEqual([c.args for c in apple.call_args_list], [("info",self.state["id"])]*2)
+
+    def test_interrupted_save_recovers_without_resubmission(self):
+        self.state.pop("id")
+        self.state["phase"] = "submitting"
+        info = dict(id="12345678-1234-1234-1234-123456789012", name=self.state["archive"], status="Accepted")
+        with patch.object(n, "apple", side_effect=[{"history":[info]},info]) as apple:
+            self.assertTrue(n.poll(self.release, self.state))
+            self.assertEqual([c.args[0] for c in apple.call_args_list], ["history","info"])
+
+    def test_rejected_draft_is_not_dispatched(self):
+        with patch.object(n, "apple", return_value=self.info("Invalid")), patch.object(n,"run") as run:
+            with self.assertRaises(SystemExit):
+                n.poll(self.release, self.state)
+            n.scan()
+            run.assert_not_called()
+            self.assertEqual(n.state_of(self.release)["phase"], "rejected")
+
+    def test_scheduler_uses_original_tag(self):
+        with patch.object(n,"run") as run:
+            n.scan()
+            run.assert_called_once_with("gh","workflow","run","build.yml","--ref",n.TAG,"-f","resume=true")
+            self.release["draft"] = False
+            n.scan()
+            self.assertEqual(run.call_count, 1)
+
+    def test_unrelated_draft_is_ignored(self):
+        self.release["author"]["login"]="other"
+        self.assertIsNone(n.state_of(self.release))
+
+    def test_corrupt_package_never_sent(self):
+        name = f"submit-{n.VERSION}-{'0'*16}.zip"
+        self.state.update(phase="staging",archive=name)
+        (self.out/name).write_bytes(b"wrong")
+        with patch.object(n, "apple") as apple, self.assertRaises(SystemExit):
+            n.poll(self.release, self.state)
+        apple.assert_not_called()
+
+    def test_no_rebuild_when_already_published_or_missing(self):
+        with patch.object(n, "run", return_value=b"abc"), patch.object(n,"submit") as submit:
+            self.release["draft"] = False
+            n.main("poll")
+            with patch.object(n,"releases",return_value=[]), self.assertRaises(SystemExit):
+                n.main("plan")
+            submit.assert_not_called()
+
+    def test_publish_preserves_newer_latest_and_validates_assets(self):
+        names = [n.ZIP,"SHA256SUMS.txt","appcast.xml"]
+        self.state.update(phase="ready",hashes={f:"1"*64 for f in names})
+        self.save(self.release,self.state)
+        self.release["assets"] = [dict(name=f,digest="sha256:"+"1"*64) for f in names]
+        newer = dict(draft=False,prerelease=False,tag_name="v999.0.0")
+        with patch.object(n,"releases",return_value=[self.release,newer]), patch.object(n,"api") as api:
+            api.side_effect = [self.release,self.release,dict(draft=False,tag_name=n.TAG)]
+            n.publish(self.release,self.state)
+            self.assertEqual(api.call_args.kwargs["make_latest"],"false")
+            self.release["assets"][0]["digest"] = "changed"
+            api.side_effect = [self.release]
+            with self.assertRaises(SystemExit):
+                n.publish(self.release,self.state)
+
+
+if __name__ == "__main__":
+    unittest.main()

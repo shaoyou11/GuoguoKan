@@ -5,14 +5,23 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      resume:
+        description: 只续查当前版本标签的公证草稿
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
-    runs-on: xcode-27
-    timeout-minutes: 70
+    runs-on: ${{ inputs.resume && 'macos-26' || 'xcode-27' }}
+    timeout-minutes: 45
     environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'mac-release' || 'mac-test' }}
     permissions:
       contents: write
@@ -20,44 +29,36 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: 检查工具链与版本
-        shell: bash
+      - name: 准备工作目录
         run: |
           echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
-          echo "GUOGUOKAN_OUTPUT_DIR=$RUNNER_TEMP/GuoguoKan-delivery-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
-          xcrun swift --version
-          SDK_VERSION=$(xcrun --sdk macosx --show-sdk-version)
-          test "${SDK_VERSION%%.*}" -ge 27
-          VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            test "$GITHUB_REF_NAME" = "v$VERSION"
-          fi
-      - name: 测试
-        run: swift test --scratch-path "$HOME/Library/Caches/GuoguoKan-build" -c release --arch arm64
-      - name: 编译与打包
-        run: bash build.sh
-      - name: Developer ID 签名与 Apple 公证
+          out="$RUNNER_TEMP/GuoguoKan-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$out"
+          echo "GUOGUOKAN_OUTPUT_DIR=$out" >> "$GITHUB_ENV"
+      - name: 验证公证续查逻辑
+        run: python3 -B Scripts/test_notary_release.py
+      - name: 查找原公证申请
+        id: plan
         if: startsWith(github.ref, 'refs/tags/v')
         env:
-          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
-          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
-          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
-          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
-          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
-        run: bash Scripts/notarize.sh
-      - name: 验证压缩包
+          GH_TOKEN: ${{ github.token }}
+          RESUME: ${{ inputs.resume }}
+        run: python3 Scripts/notary_release.py plan
+      - name: 测试、编译与打包
+        if: github.ref_type != 'tag' || steps.plan.outputs.mode == 'build'
         shell: bash
         run: |
+          SDK_VERSION=$(xcrun --sdk macosx --show-sdk-version)
+          test "${SDK_VERSION%%.*}" -ge 27
+          swift test --scratch-path "$HOME/Library/Caches/GuoguoKan-build" -c release --arch arm64
+          bash build.sh
           ditto -x -k "$GUOGUOKAN_OUTPUT_DIR"/GuoguoKan-*.zip "$RUNNER_TEMP/verify"
           codesign --verify --deep --strict "$RUNNER_TEMP/verify/特好看.app"
           test "$(lipo -archs "$RUNNER_TEMP/verify/特好看.app/Contents/MacOS/GuoguoKan")" = arm64
-          if [[ "$GITHUB_REF_TYPE" = tag ]]; then
-            xcrun stapler validate "$RUNNER_TEMP/verify/特好看.app"
-            spctl --assess --type execute "$RUNNER_TEMP/verify/特好看.app"
-          fi
           cd "$GUOGUOKAN_OUTPUT_DIR"
           shasum -a 256 GuoguoKan-*.zip > SHA256SUMS.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.ref_type != 'tag'
         with:
           name: GuoguoKan-arm64
           path: |
@@ -65,16 +66,36 @@ jobs:
             ${{ env.GUOGUOKAN_OUTPUT_DIR }}/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
-      - name: 发布版本
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Developer ID 签名
+        if: steps.plan.outputs.mode == 'build'
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        run: bash Scripts/notarize.sh
+      - name: 提交或续查公证，通过后装订并验证
+        id: apple
+        if: steps.plan.outputs.mode != ''
+        env:
+          MODE: ${{ steps.plan.outputs.mode }}
+          GH_TOKEN: ${{ github.token }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          umask 077
+          export NOTARY_FILE="$RUNNER_TEMP/Notary.p8"
+          trap 'unlink "$NOTARY_FILE"' EXIT
+          test -n "$NOTARY_KEY" && test -n "$NOTARY_KEY_ID" && test -n "$NOTARY_ISSUER" || exit 1
+          printf %s "$NOTARY_KEY" | base64 -D > "$NOTARY_FILE"
+          unset NOTARY_KEY
+          python3 Scripts/notary_release.py poll
+      - name: 恢复锁定版本的 Sparkle 工具
+        if: steps.apple.outputs.publish == 'yes' && steps.plan.outputs.mode == 'resume'
+        run: swift package resolve --scratch-path "$HOME/Library/Caches/GuoguoKan-build" --disable-automatic-resolution
+      - name: 签署更新清单并公开已验证的草稿
+        if: steps.apple.outputs.publish == 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-        run: |
-          if gh release view "$GITHUB_REF_NAME" --json tagName > /dev/null 2>&1; then
-            echo "版本已存在，保留原发布文件；本次编译包可从 Artifacts 下载。"
-            exit 0
-          fi
-          test -n "$SPARKLE_PRIVATE_KEY"
-          python3 Scripts/make_appcast.py
-          gh release create "$GITHUB_REF_NAME" "$GUOGUOKAN_OUTPUT_DIR"/GuoguoKan-*.zip "$GUOGUOKAN_OUTPUT_DIR/SHA256SUMS.txt" "$GUOGUOKAN_OUTPUT_DIR/appcast.xml" --verify-tag --latest --title "特好看 $GITHUB_REF_NAME" --notes "新增双向滑动翻页，在设置中可切换淡入或关闭动效。适用于 Apple Silicon · macOS 27+。已通过 Apple 公证。"
+          DRAFT_ID: ${{ steps.apple.outputs.id }}
+        run: python3 Scripts/notary_release.py publish
