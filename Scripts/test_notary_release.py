@@ -19,7 +19,7 @@ class DraftTests(unittest.TestCase):
         with patch.object(n,"api",side_effect=[{"sha":"abc"},broken,draft]) as api:
             self.assertEqual(n.state_of(broken, recover=True),state)
             self.assertEqual(api.call_args.kwargs["tag_name"], n.TAG)
-            self.assertEqual(api.call_args.kwargs["target_commitish"], "abc")
+            self.assertNotIn("target_commitish", api.call_args.kwargs)
             self.assertTrue(api.call_args.kwargs["draft"])
 
     def test_moved_tag_never_rebound(self):

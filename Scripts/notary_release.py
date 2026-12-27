@@ -65,7 +65,11 @@ def state_of(release, *, recover=False):
         fresh = api(path)
         require(fresh["draft"] and fresh["body"] == body and fresh["tag_name"] == release["tag_name"],
                 "草稿正在变化，稍后再试。")
-        save(fresh, state)
+        # Only restore the existing tag. Reassigning a different workflow's
+        # commit from the default branch can require extra token privileges.
+        updated = api(path, "PATCH", tag_name=state["tag"], draft=True)
+        require(state_of(updated) == state and updated["target_commitish"] == state["sha"],
+                "恢复后草稿不匹配。")
     return state
 
 
