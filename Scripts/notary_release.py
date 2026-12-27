@@ -79,6 +79,20 @@ def scan():
         state = state_of(release, recover=True)
         if state and state["phase"] in ("staging", "submitting", "pending", "ready"):
             tag = state["tag"]
+            if state["phase"] == "ready" and tag == TAG:
+                # A previous tag job already stapled, signed and uploaded the
+                # final assets. Only finish an interrupted publish, never sign here.
+                active = api("repos/{owner}/{repo}/actions/workflows/build.yml/runs"
+                             f"?head_sha={state['sha']}&status=in_progress")
+                if active["total_count"]:
+                    continue
+                commit = api("repos/{owner}/{repo}/commits/" + tag)
+                require(commit["sha"] == state["sha"] == release.get("target_commitish")
+                        and release["name"] == "待公证 " + tag and release["assets"]
+                        and all(a["uploader"]["login"] == "github-actions[bot]" for a in release["assets"]),
+                        "成品来源不匹配，停止恢复发布。")
+                publish(release, state)
+                continue
             run("gh", "workflow", "run", "build.yml", "--ref", tag, "-f", "resume=true")
             print("已安排续查", tag)
 
@@ -222,7 +236,7 @@ def publish(release, state):
                 and re.fullmatch(r"v\d+\.\d+\.\d+", r["tag_name"])
                 and tuple(map(int, r["tag_name"][1:].split("."))) > tuple(map(int, VERSION.split(".")))
                 for r in releases())
-    result = api(path, "PATCH", draft=False, tag_name=TAG, target_commitish=SHA, body=NOTES, name="特好看 " + TAG,
+    result = api(path, "PATCH", draft=False, tag_name=TAG, body=NOTES, name="特好看 " + TAG,
                  make_latest="false" if newer else "true")
     require(not result["draft"] and result["tag_name"] == TAG, "发布回读失败。")
     print(TAG, "已通过公证并发布。")

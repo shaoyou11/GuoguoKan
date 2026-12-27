@@ -85,6 +85,21 @@ class NotaryTests(unittest.TestCase):
             n.scan()
             self.assertEqual(run.call_count, 1)
 
+    def test_ready_scan_finishes_only_idle_verified_tag(self):
+        self.state.update(phase="ready")
+        self.save(self.release, self.state)
+        self.release.update(target_commitish="abc", name="待公证 "+n.TAG,
+                            assets=[dict(uploader={"login":"github-actions[bot]"})])
+        with patch.object(n, "api") as api, patch.object(n,"publish") as finish:
+            api.side_effect = [{"total_count":1}, {"total_count":0}, {"sha":"other"},
+                               {"total_count":0}, {"sha":"abc"}]
+            n.scan()
+            with self.assertRaises(SystemExit):
+                n.scan()
+            finish.assert_not_called()
+            n.scan()
+            finish.assert_called_once_with(self.release, self.state)
+
     def test_unrelated_draft_is_ignored(self):
         self.release["author"]["login"]="other"
         self.assertIsNone(n.state_of(self.release))
