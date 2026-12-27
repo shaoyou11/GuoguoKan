@@ -44,21 +44,35 @@ def releases():
     return [r for page in json.loads(pages) for r in page]
 
 
-def state_of(release):
+def state_of(release, *, recover=False):
     body = release.get("body") or ""
     if (not release["draft"] or not body.startswith(MARKER)
             or release["author"]["login"] != "github-actions[bot]"):
         return None
     state = json.loads(body[len(MARKER):])
-    if state["tag"] != release["tag_name"] or not re.fullmatch(r"v\d+\.\d+\.\d+", state["tag"]):
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", state["tag"]):
         return None
+    if state["tag"] != release["tag_name"]:
+        if not (recover and release["tag_name"].startswith("untagged-")
+                and release.get("target_commitish") == state["sha"]
+                and release.get("name") == "待公证 " + state["tag"]):
+            return None
+        # Older draft PATCH requests could reset tag_name to an untagged placeholder.
+        # Restore the association only if the original tag still points to that commit.
+        commit = api("repos/{owner}/{repo}/commits/" + state["tag"])
+        require(commit["sha"] == state["sha"], "版本标签已变化，停止恢复草稿。")
+        path = f"{RELEASES}/{release['id']}"
+        fresh = api(path)
+        require(fresh["draft"] and fresh["body"] == body and fresh["tag_name"] == release["tag_name"],
+                "草稿正在变化，稍后再试。")
+        save(fresh, state)
     return state
 
 
 def scan():
     # Dispatch at the tag so the scheduled main-branch job never sees Apple secrets.
     for release in releases():
-        state = state_of(release)
+        state = state_of(release, recover=True)
         if state and state["phase"] in ("staging", "submitting", "pending", "ready"):
             tag = state["tag"]
             run("gh", "workflow", "run", "build.yml", "--ref", tag, "-f", "resume=true")
@@ -72,7 +86,9 @@ def current():
 
 
 def save(release, state):
-    api(f"{RELEASES}/{release['id']}", "PATCH", body=MARKER + json.dumps(state))
+    updated = api(f"{RELEASES}/{release['id']}", "PATCH", draft=True, tag_name=state["tag"],
+                  target_commitish=state["sha"], body=MARKER + json.dumps(state))
+    require(state_of(updated) == state, "保存后草稿标签或状态不匹配。")
 
 
 def digest(path):
@@ -202,7 +218,7 @@ def publish(release, state):
                 and re.fullmatch(r"v\d+\.\d+\.\d+", r["tag_name"])
                 and tuple(map(int, r["tag_name"][1:].split("."))) > tuple(map(int, VERSION.split(".")))
                 for r in releases())
-    result = api(path, "PATCH", draft=False, body=NOTES, name="特好看 " + TAG,
+    result = api(path, "PATCH", draft=False, tag_name=TAG, target_commitish=SHA, body=NOTES, name="特好看 " + TAG,
                  make_latest="false" if newer else "true")
     require(not result["draft"] and result["tag_name"] == TAG, "发布回读失败。")
     print(TAG, "已通过公证并发布。")

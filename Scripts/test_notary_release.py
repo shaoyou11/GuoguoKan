@@ -9,6 +9,28 @@ from unittest.mock import patch
 import notary_release as n
 
 
+class DraftTests(unittest.TestCase):
+    def test_patch_keeps_tag_and_commit(self):
+        state = dict(tag=n.TAG, sha="abc", phase="pending")
+        draft = dict(id=1, draft=True, tag_name=n.TAG, author={"login":"github-actions[bot]"},
+                     body=n.MARKER+json.dumps(state), target_commitish="abc", name="待公证 "+n.TAG)
+        broken = dict(draft,tag_name="untagged-123")
+        self.assertIsNone(n.state_of(broken))
+        with patch.object(n,"api",side_effect=[{"sha":"abc"},broken,draft]) as api:
+            self.assertEqual(n.state_of(broken, recover=True),state)
+            self.assertEqual(api.call_args.kwargs["tag_name"], n.TAG)
+            self.assertEqual(api.call_args.kwargs["target_commitish"], "abc")
+            self.assertTrue(api.call_args.kwargs["draft"])
+
+    def test_moved_tag_never_rebound(self):
+        state = dict(tag=n.TAG,sha="abc",phase="pending")
+        draft = dict(id=1, draft=True, tag_name="untagged-123", author={"login":"github-actions[bot]"},
+                     body=n.MARKER+json.dumps(state), target_commitish="abc", name="待公证 "+n.TAG)
+        with patch.object(n,"api",return_value={"sha":"other"}) as api, self.assertRaises(SystemExit):
+            n.state_of(draft, recover=True)
+        api.assert_called_once()
+
+
 class NotaryTests(unittest.TestCase):
     def setUp(self):
         folder = TemporaryDirectory()
